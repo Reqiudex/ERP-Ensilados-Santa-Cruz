@@ -14,6 +14,7 @@ import '../../features/seguridad_accesos/domain/roles_y_permisos.dart';
 import '../../features/seguridad_accesos/presentation/sesion.dart';
 import '../almacenamiento/almacen_local.dart';
 import '../conexion/conexion.dart';
+import '../errores/errores.dart';
 import '../tema/tema.dart';
 import '../widgets/componentes.dart';
 import 'menu.dart';
@@ -35,6 +36,9 @@ class _EstructuraState extends ConsumerState<Estructura> {
   Timer? _vigilancia;
   Timer? _reintentoSync;
   RealtimeChannel? _canalSesion;
+  RealtimeChannel? _canalUsuario;
+  RealtimeChannel? _canalGlobal;
+  StreamSubscription<AuthState>? _subAuth;
   bool _revisando = false;
   bool _expulsando = false;
 
@@ -42,10 +46,11 @@ class _EstructuraState extends ConsumerState<Estructura> {
   void initState() {
     super.initState();
     _reloj = Timer.periodic(const Duration(seconds: 20), (_) => _revisarInactividad());
-    // Sesión revocada por el administrador («matar sesión»): la base avisa por Realtime en el canal de la sesión y
-    // el dispositivo sale al instante. La revisión periódica queda como respaldo si el canal se corta.
+    // Sesión revocada por el administrador («matar sesión» o «suspender cuenta»):
+    // Se escucha por Supabase Realtime broadcast y postgres_changes para expulsión instantánea.
+    // La revisión periódica (cada 3 s) queda como respaldo infalible.
     _escucharRevocacion();
-    _vigilancia = Timer.periodic(const Duration(seconds: 5), (_) => _revisarRevocacion());
+    _vigilancia = Timer.periodic(const Duration(seconds: 3), (_) => _revisarRevocacion());
     // Reintento automático de sincronización cada 15 s cuando hay registros en cola y señal disponible.
     _reintentoSync = Timer.periodic(const Duration(seconds: 15), (_) {
       if (ref.read(enLineaProvider) && ref.read(pendientesSincronizarProvider) > 0) {
@@ -63,8 +68,13 @@ class _EstructuraState extends ConsumerState<Estructura> {
     _reloj?.cancel();
     _vigilancia?.cancel();
     _reintentoSync?.cancel();
-    final canal = _canalSesion;
-    if (canal != null) Supabase.instance.client.removeChannel(canal);
+    _subAuth?.cancel();
+    final cs = _canalSesion;
+    if (cs != null) Supabase.instance.client.removeChannel(cs);
+    final cu = _canalUsuario;
+    if (cu != null) Supabase.instance.client.removeChannel(cu);
+    final cg = _canalGlobal;
+    if (cg != null) Supabase.instance.client.removeChannel(cg);
     super.dispose();
   }
 
@@ -82,19 +92,95 @@ class _EstructuraState extends ConsumerState<Estructura> {
   }
 
   void _escucharRevocacion() {
-    final id = _idSesion();
-    if (id == null) return;
-    _canalSesion = Supabase.instance.client
-        .channel('sesion:$id')
-        .onBroadcast(event: 'revocada', callback: (_) => _expulsar())
+    final sesId = _idSesion();
+    final perfil = ref.read(perfilProvider);
+    final userId = perfil?.id;
+
+    if (sesId != null) {
+      _canalSesion = Supabase.instance.client
+          .channel('sesion:$sesId')
+          .onBroadcast(
+            event: 'revocada',
+            callback: (_) => _expulsar('Un administrador cerró su sesión. Vuelva a ingresar.'),
+          )
+          .subscribe();
+    }
+
+    if (userId != null) {
+      _canalUsuario = Supabase.instance.client
+          .channel('usuario:$userId')
+          .onBroadcast(
+            event: 'revocada',
+            callback: (_) => _expulsar('Un administrador cerró sus sesiones o revocó su acceso. Vuelva a ingresar.'),
+          )
+          .onBroadcast(
+            event: 'desactivado',
+            callback: (_) => _expulsar('Su cuenta fue suspendida o bloqueada por un administrador.'),
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'usuarios',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'id',
+              value: userId,
+            ),
+            callback: (payload) {
+              final nuevoEstado = payload.newRecord['estado'];
+              if (nuevoEstado != null && nuevoEstado != 'activo') {
+                _expulsar('Su cuenta fue suspendida o bloqueada por un administrador.');
+              }
+            },
+          )
+          .subscribe();
+    }
+
+    _canalGlobal = Supabase.instance.client
+        .channel('sesiones:global')
+        .onBroadcast(
+          event: 'revocar_todas',
+          callback: (payload) {
+            final excepto = payload['excepto_sesion'] as String?;
+            if (sesId != null && excepto != null && sesId == excepto) return;
+            _expulsar('Un administrador cerró todas las demás sesiones. Vuelva a ingresar.');
+          },
+        )
+        .onBroadcast(
+          event: 'revocar_usuario',
+          callback: (payload) {
+            final uId = payload['usuario_id'] as String?;
+            if (userId != null && uId != null && userId == uId) {
+              _expulsar('Un administrador revocó su acceso. Vuelva a ingresar.');
+            }
+          },
+        )
+        .onBroadcast(
+          event: 'revocar_sesion',
+          callback: (payload) {
+            final sId = payload['sesion_id'] as String?;
+            if (sesId != null && sId != null && sesId == sId) {
+              _expulsar('Un administrador cerró su sesión. Vuelva a ingresar.');
+            }
+          },
+        )
         .subscribe();
+
+    _subAuth = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+      if (data.event == AuthChangeEvent.signedOut || data.event == AuthChangeEvent.userDeleted) {
+        _expulsar('Su sesión ha finalizado. Vuelva a ingresar.');
+      }
+    });
   }
 
-  Future<void> _expulsar() async {
+  Future<void> _expulsar([String? mensaje]) async {
     if (_expulsando || !mounted || ref.read(sesionProvider.notifier).saliendo || ref.read(perfilProvider) == null) return;
     _expulsando = true;
     try {
-      await ref.read(sesionProvider.notifier).cerrarSesion(mensaje: 'Un administrador cerró su sesión. Vuelva a ingresar.');
+      await ref.read(sesionProvider.notifier).cerrarSesion(
+            mensaje: mensaje ?? 'Un administrador cerró su sesión. Vuelva a ingresar.',
+            porRevocacion: true,
+          );
     } catch (_) {
       ref.invalidate(sesionProvider);
     }
@@ -107,9 +193,15 @@ class _EstructuraState extends ConsumerState<Estructura> {
     _revisando = true;
     try {
       final vigente = await ref.read(repositorioSeguridadProvider).sesionVigente();
-      if (!vigente && mounted) await _expulsar();
-    } catch (_) {
-      // Sin red o error transitorio: se vuelve a revisar en el siguiente ciclo.
+      if (!vigente && mounted) await _expulsar('Un administrador cerró su sesión. Vuelva a ingresar.');
+    } on ErrorNegocio catch (e) {
+      if (e.prohibido || e.codigo == 'sesion' || e.codigo == '42501' || e.codigo == '401') {
+        if (mounted) await _expulsar(e.mensaje);
+      }
+    } catch (e) {
+      if (!esErrorRed(e) && mounted) {
+        await _expulsar('Su sesión ya no es válida. Vuelva a ingresar.');
+      }
     } finally {
       _revisando = false;
     }
@@ -149,6 +241,9 @@ class _EstructuraState extends ConsumerState<Estructura> {
     final entrada = entradaDeRuta(widget.ruta);
     final menu = _Menu(ruta: widget.ruta, rol: perfil.rol, alElegir: (r) {
       if (!ancho) Navigator.of(context).maybePop();
+      if (ref.read(enLineaProvider)) {
+        _revisarRevocacion();
+      }
       context.go(r);
     });
 

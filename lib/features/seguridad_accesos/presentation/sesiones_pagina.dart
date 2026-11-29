@@ -114,7 +114,8 @@ class _SesionesPaginaState extends ConsumerState<SesionesPagina> {
       return;
     }
     if (!mounted) return;
-    await ejecutar(context, () => ref.read(repositorioSeguridadProvider).revocarSesion('${f['id']}'),
+    await ejecutar(context,
+        () => ref.read(repositorioSeguridadProvider).revocarSesion('${f['id']}', usuarioId: f['usuario_id']?.toString()),
         exito: 'Sesión revocada. El usuario fue expulsado.');
     ref.invalidate(sesionesProvider);
   }

@@ -16,7 +16,7 @@ abstract interface class RepositorioSeguridad {
   Future<int> cerrarSesiones(String? usuarioId);
 
   /// Revoca una sesión concreta («matar sesión»): el servidor la rechaza en el mismo instante.
-  Future<void> revocarSesion(String sesionId);
+  Future<void> revocarSesion(String sesionId, {String? usuarioId});
 
   /// Indica si la sesión de este dispositivo sigue vigente (no fue revocada).
   Future<bool> sesionVigente();

@@ -137,6 +137,14 @@ class PinLocal {
       await _almacen.escribir(k, null);
     }
   }
+
+  /// Borra todo acceso local (PIN, credenciales offline y perfil en caché)
+  /// cuando el acceso ha sido revocado o la cuenta suspendida.
+  Future<void> borrarTodoAccesoLocal() async {
+    await borrar();
+    await borrarCredencialesOffline();
+    await _almacen.escribir('perfil_cache', null);
+  }
 }
 
 final pinLocalProvider = Provider<PinLocal>((ref) => PinLocal(ref.watch(almacenSeguroProvider)));

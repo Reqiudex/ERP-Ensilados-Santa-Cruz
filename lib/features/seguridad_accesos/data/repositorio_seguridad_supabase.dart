@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -72,12 +74,39 @@ class RepositorioSeguridadSupabase implements RepositorioSeguridad {
     } catch (_) {}
   }
 
+  Future<void> _emitirBroadcast(String canal, String evento, Map<String, dynamic> datos) async {
+    try {
+      final ch = _api.cliente.channel(canal);
+      ch.subscribe();
+      await ch.sendBroadcastMessage(event: evento, payload: datos);
+      await _api.cliente.removeChannel(ch);
+    } catch (_) {}
+  }
+
   @override
   Future<List<Registro>> sesionesActivas() => _api.rpcLista('sesiones_activas');
 
   @override
-  Future<int> cerrarSesiones(String? usuarioId) async =>
-      ((await _api.rpc('cerrar_sesiones', {'p_usuario': usuarioId}))['cerradas'] as num?)?.toInt() ?? 0;
+  Future<int> cerrarSesiones(String? usuarioId) async {
+    final token = _auth.currentSession?.accessToken;
+    String? miSesionId;
+    if (token != null) {
+      try {
+        final partes = token.split('.');
+        final carga = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(partes[1])))) as Map<String, dynamic>;
+        miSesionId = carga['session_id'] as String?;
+      } catch (_) {}
+    }
+    if (usuarioId != null) {
+      await _emitirBroadcast('usuario:$usuarioId', 'revocada', {'usuario_id': usuarioId});
+      await _emitirBroadcast('sesiones:global', 'revocar_usuario', {'usuario_id': usuarioId});
+    } else {
+      await _emitirBroadcast('sesiones:global', 'revocar_todas', {
+        'excepto_sesion': ?miSesionId,
+      });
+    }
+    return ((await _api.rpc('cerrar_sesiones', {'p_usuario': usuarioId}))['cerradas'] as num?)?.toInt() ?? 0;
+  }
 
   @override
   Future<List<Registro>> usuarios() => _api.consultar('usuarios',
@@ -111,11 +140,20 @@ class RepositorioSeguridadSupabase implements RepositorioSeguridad {
       });
 
   @override
-  Future<void> cambiarEstadoUsuario(String id, String accion) =>
-      _api.rpc('cambiar_estado_usuario', {'p_usuario': id, 'p_accion': accion});
+  Future<void> cambiarEstadoUsuario(String id, String accion) async {
+    if (accion == 'suspender' || accion == 'bloquear') {
+      await _emitirBroadcast('usuario:$id', 'desactivado', {'usuario_id': id, 'accion': accion});
+      await _emitirBroadcast('sesiones:global', 'revocar_usuario', {'usuario_id': id});
+    }
+    await _api.rpc('cambiar_estado_usuario', {'p_usuario': id, 'p_accion': accion});
+  }
 
   @override
-  Future<void> restablecerClave(String id, String clave) => _api.rpc('restablecer_clave', {'p_usuario': id, 'p_clave': clave});
+  Future<void> restablecerClave(String id, String clave) async {
+    await _emitirBroadcast('usuario:$id', 'revocada', {'usuario_id': id, 'motivo': 'restablecer_clave'});
+    await _emitirBroadcast('sesiones:global', 'revocar_usuario', {'usuario_id': id});
+    await _api.rpc('restablecer_clave', {'p_usuario': id, 'p_clave': clave});
+  }
 
   @override
   Future<List<Registro>> bandeja(String estado) => _api.rpcLista('bandeja_aprobaciones', {'p_estado': estado});
@@ -183,10 +221,33 @@ class RepositorioSeguridadSupabase implements RepositorioSeguridad {
   Future<Map<String, dynamic>> estadoMantenimiento() => _api.rpc('estado_mantenimiento');
 
   @override
-  Future<void> revocarSesion(String sesionId) => _api.rpc('cerrar_sesion', {'p_sesion': sesionId});
+  Future<void> revocarSesion(String sesionId, {String? usuarioId}) async {
+    await _emitirBroadcast('sesion:$sesionId', 'revocada', {'sesion_id': sesionId});
+    if (usuarioId != null) {
+      await _emitirBroadcast('usuario:$usuarioId', 'revocada', {'sesion_id': sesionId, 'usuario_id': usuarioId});
+    }
+    await _emitirBroadcast('sesiones:global', 'revocar_sesion', {'sesion_id': sesionId, 'usuario_id': usuarioId});
+    await _api.rpc('cerrar_sesion', {'p_sesion': sesionId});
+  }
 
   @override
-  Future<bool> sesionVigente() async => (await _api.rpc('sesion_vigente'))['valor'] == true;
+  Future<bool> sesionVigente() async {
+    try {
+      final r = await _api.rpc('sesion_vigente');
+      final ok = r['valor'] == true;
+      if (!ok) {
+        _api.notificarPerdidaSesion('Un administrador cerró su sesión. Vuelva a ingresar.');
+      }
+      return ok;
+    } on ErrorNegocio catch (e) {
+      if (e.prohibido || e.codigo == 'sesion' || e.codigo == '42501' || e.codigo == '401') {
+        _api.notificarPerdidaSesion(e.mensaje);
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   Future<bool> verificarMiClave(String clave) async => (await _api.rpc('verificar_mi_clave', {'p_clave': clave}))['valor'] == true;
