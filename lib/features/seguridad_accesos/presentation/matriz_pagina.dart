@@ -14,7 +14,7 @@ class MatrizPagina extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mio = ref.watch(perfilProvider)?.rol;
-    // Defensa adicional a la del enrutador: solo administrador, gerente y superadministrador ven la matriz.
+    // Defensa adicional a la del enrutador: solo administrador y superadministrador ven la matriz.
     if (!Submodulo.rbac.permitido(mio)) {
       return const Pagina(
         etiquetaRf: 'Seguridad y Accesos · RF-02',

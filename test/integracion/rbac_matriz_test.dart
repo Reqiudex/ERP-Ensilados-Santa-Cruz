@@ -8,11 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import '../apoyo/cliente_prueba.dart';
 
 void main() {
-  test('Interfaz: la entrada «Control de Acceso (RBAC)» y su ruta solo existen para administrador, gerente y superadmin', () {
+  test('Interfaz: la entrada «Control de Acceso (RBAC)» y su ruta solo existen para administrador y superadmin', () {
     final entrada = entradaDeRuta('/seguridad/permisos')!;
     expect(entrada.nombre, 'Control de Acceso (RBAC)');
     for (final r in Rol.values) {
-      final debe = r == Rol.adminSistema || r == Rol.gerenteGeneral || r == Rol.superadmin;
+      final debe = r == Rol.adminSistema || r == Rol.superadmin;
       expect(entrada.permitido(r), debe, reason: r.name);
     }
   });
