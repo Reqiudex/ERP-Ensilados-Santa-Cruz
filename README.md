@@ -4,7 +4,7 @@ Sistema Integral de Gestión Agroindustrial (ERP) para la Producción, Acopio y 
 Un solo código Flutter publicado como portal web (oficina central) y aplicación Android (centros de acopio), con base de datos
 PostgreSQL en Supabase.
 
-Autor: Jorge Luciano Ortubé Flores
+Autor: Luciano Ortube Flores
 
 - **Portal web:** https://reqiudex.github.io/ERP-Ensilados-Santa-Cruz/
 - **App Android:** APK en la Release [«apk-ultima»](https://github.com/Reqiudex/ERP-Ensilados-Santa-Cruz/releases/tag/apk-ultima) (Android 8 o superior).
