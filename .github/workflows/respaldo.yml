@@ -32,7 +32,11 @@ jobs:
             mensual) [ "$dia_mes" = "01" ] && toca_frecuencia=si ;;
             *) toca_frecuencia=si ;;
           esac
-          if [ "$activo" = "true" ] && [ "$toca_frecuencia" = "si" ] && [ "$ahora_h" = "${hora%%:*}" ] && [ "$ahora_m" -lt 30 ]; then
+          # GitHub atrasa o salta corridas programadas: no se exige caer en la media hora exacta. Se respalda en la
+          # primera corrida desde la hora fijada si ese día todavía no hay respaldo registrado.
+          hecho_hoy=$(q "select exists (select 1 from public.bitacora_eventos where accion = 'respaldo' and fecha_servidor >= (current_date + '${hora:-07:00}'::time) at time zone 'UTC')")
+          hhmm=$(echo "${hora:-07:00}" | tr -d :)
+          if [ "$activo" = "true" ] && [ "$toca_frecuencia" = "si" ] && [ $((10#$ahora_h$ahora_m)) -ge $((10#$hhmm)) ] && [ "$hecho_hoy" = "f" ]; then
             echo "Respaldo programado"; echo "hacer=si" >> "$GITHUB_OUTPUT"; exit 0
           fi
           pedidos=$(docker run --rm postgres:17 psql "$SUPABASE_DB_URL" -At -c "select count(*) from public.bitacora_eventos p where p.accion = 'respaldo_pedido' and p.fecha_servidor > coalesce((select max(fecha_servidor) from public.bitacora_eventos where accion = 'respaldo'), '-infinity')")
