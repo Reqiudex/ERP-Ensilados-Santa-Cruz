@@ -25,7 +25,7 @@ y San Rafael de Velasco), 20 clientes, 6 proveedores, 10 lotes y 24 pedidos.
 | 2 | sanramon@ensilados.demo | Recepción y Báscula | Pesajes del maíz comprado a productores: bruto, tara, humedad y peso ajustado. |
 | 3 | sanramon@ensilados.demo | Orden de Producción / Ensilado | Orden cerrada → lote `DEMO-L-MAI-261022-03` con 83 rollos. |
 | 4 | sanramon@ensilados.demo | Control de Fermentación | Lote `DEMO-L-MAI-261124-04` todavía fermentando (21 días); revisión de film. |
-| 5 | gerencia@ensilados.demo | Gestión Multisede | Tarjetas por sede: San Rafael con **stock bajo**, guía en camino a San Ramón. Elegir cada sede en el selector. |
+| 5 | gerencia@ensilados.demo | Gestión Multisede | Tarjetas por sede con alertas (p. ej. **poco stock de soya** en San Rafael) y la guía en camino a San Ramón. Elegir cada sede en el selector y probar «Transferir rollos». |
 | 6 | sanjulian@ensilados.demo | Guías de transferencia | Guía N.º 90003 en tránsito hacia San Ramón; la N.º 90001 llegó con 1 rollo menos (merma de traslado). |
 | 7 | sanramon@ensilados.demo | Guías de transferencia | Confirmar la recepción de la guía N.º 90003 (en vivo). |
 | 8 | ventas@ensilados.demo | Cotización y Pedidos | Una cotización, dos pedidos con reserva, uno de hoy y dos anulados. |
@@ -58,4 +58,4 @@ y San Rafael de Velasco), 20 clientes, 6 proveedores, 10 lotes y 24 pedidos.
    - chofer y quién recibe;
    - peso de cada rollo, con una tolerancia del 5 %.
 6. **Cobros.** Hay notas cobradas al contado y créditos con cobros parciales. Dos créditos de octubre están atrasados.
-7. **Alertas.** San Rafael de Velasco tiene stock bajo. Hay una merma pendiente y una guía en tránsito.
+7. **Alertas.** San Rafael de Velasco tiene poco stock de soya. Hay una merma pendiente y una guía en tránsito.

@@ -13,12 +13,12 @@ void main() {
     {'id': rv, 'nombre': 'Centro de Acopio San Rafael de Velasco', 'tipo': 'centro_acopio'},
   ];
   final existencias = [
-    {'sede_id': sr, 'sede': 'Centro de Acopio San Ramón', 'tipo': 'rollo', 'lote_id': 'a', 'estado_lote': 'apto', 'disponible': 80, 'reservado': 12, 'en_transito': 0, 'toneladas': 67.2},
-    {'sede_id': sr, 'sede': 'Centro de Acopio San Ramón', 'tipo': 'rollo', 'lote_id': 'b', 'estado_lote': 'fermentacion', 'disponible': 71, 'reservado': 0, 'en_transito': 0, 'toneladas': 59.3},
+    {'sede_id': sr, 'sede': 'Centro de Acopio San Ramón', 'producto': 'Rollo de Ensilaje de Maíz (850 kg prom)', 'tipo': 'rollo', 'lote_id': 'a', 'estado_lote': 'apto', 'disponible': 80, 'reservado': 12, 'en_transito': 0, 'toneladas': 67.2},
+    {'sede_id': sr, 'sede': 'Centro de Acopio San Ramón', 'producto': 'Rollo de Ensilaje de Maíz (850 kg prom)', 'tipo': 'rollo', 'lote_id': 'b', 'estado_lote': 'fermentacion', 'disponible': 71, 'reservado': 0, 'en_transito': 0, 'toneladas': 59.3},
     {'sede_id': sr, 'sede': 'Centro de Acopio San Ramón', 'tipo': 'insumo', 'lote_id': null, 'estado_lote': null, 'disponible': 40, 'reservado': 0, 'en_transito': 0},
-    {'sede_id': sj, 'sede': 'Centro de Acopio San Julián', 'tipo': 'rollo', 'lote_id': 'c', 'estado_lote': 'apto', 'disponible': 60, 'reservado': 0, 'en_transito': 20, 'toneladas': 50},
-    {'sede_id': sj, 'sede': 'Centro de Acopio San Julián', 'tipo': 'rollo', 'lote_id': 'd', 'estado_lote': 'observado', 'disponible': 5, 'reservado': 0, 'en_transito': 0},
-    {'sede_id': rv, 'sede': 'Centro de Acopio San Rafael de Velasco', 'tipo': 'rollo', 'lote_id': 'e', 'estado_lote': 'apto', 'disponible': 38, 'reservado': 4, 'en_transito': 0, 'toneladas': 32},
+    {'sede_id': sj, 'sede': 'Centro de Acopio San Julián', 'producto': 'Rollo de Ensilaje de Sorgo Forrajero (800 kg)', 'tipo': 'rollo', 'lote_id': 'c', 'estado_lote': 'apto', 'disponible': 60, 'reservado': 0, 'en_transito': 20, 'toneladas': 50},
+    {'sede_id': sj, 'sede': 'Centro de Acopio San Julián', 'producto': 'Rollo de Ensilaje de Sorgo Forrajero (800 kg)', 'tipo': 'rollo', 'lote_id': 'd', 'estado_lote': 'observado', 'disponible': 5, 'reservado': 0, 'en_transito': 0},
+    {'sede_id': rv, 'sede': 'Centro de Acopio San Rafael de Velasco', 'producto': 'Rollo de Ensilaje de Soya Proteico (820 kg)', 'tipo': 'rollo', 'lote_id': 'e', 'estado_lote': 'apto', 'disponible': 38, 'reservado': 4, 'en_transito': 0, 'toneladas': 32},
   ];
   final hoy = DateTime(2026, 12, 2, 15);
 
@@ -38,12 +38,13 @@ void main() {
     expect(sanJulian.lotesObservados, 1);
   });
 
-  test('RF-12 Alerta de stock bajo por debajo de $umbralStockBajo rollos aptos', () {
+  test('RF-12 Alerta de poco stock por producto debajo de $umbralStockBajo rollos aptos', () {
     final r = resumirSedes(sedes: sedes, existencias: existencias, hoy: hoy);
     final sanRafael = r.firstWhere((s) => s.sedeId == rv);
     expect(sanRafael.stockBajo, isTrue);
-    expect(sanRafael.alertas.first, 'Stock bajo: 38 rollos listos para vender');
+    expect(sanRafael.alertas.first, 'Poco stock de Soya: 38 rollos listos');
     expect(r.firstWhere((s) => s.sedeId == sr).alertas, isEmpty);
+    expect(nombreCortoProducto('Rollo de Ensilaje de Maíz (850 kg prom)'), 'Maíz');
   });
 
   test('RF-12 Centro sin rollos muestra «Sin stock de rollos»', () {
