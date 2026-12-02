@@ -11,7 +11,7 @@ import '../../operaciones_ensilado/data/cola_sincronizacion.dart';
 import '../../seguridad_accesos/domain/roles_y_permisos.dart';
 import '../../seguridad_accesos/presentation/sesion.dart';
 import '../data/repositorio_inventario_supabase.dart';
-import 'stock_lotes_pagina.dart';
+import 'transferencia_guiada.dart';
 
 final guiasProvider = FutureProvider.autoDispose<List<Fila>>((ref) async {
   ref.watch(pendientesSincronizarProvider);
@@ -48,7 +48,9 @@ class GuiasPagina extends ConsumerWidget {
       acciones: [
         if (operador)
           FilledButton.icon(
-              onPressed: () => _emitir(context, ref), icon: const Icon(Icons.local_shipping_outlined), label: const Text('Emitir guía')),
+              onPressed: () => transferenciaGuiada(context, ref),
+              icon: const Icon(Icons.local_shipping_outlined),
+              label: const Text('Transferir rollos')),
       ],
       alRefrescar: () async => ref.invalidate(guiasProvider),
       hijos: [
@@ -106,103 +108,6 @@ class GuiasPagina extends ConsumerWidget {
   String _detalle(Fila g) => ((g['guia_detalle'] as List?) ?? const [])
       .map((d) => '${d['lotes']?['codigo']}: ${d['cantidad_enviada']}${d['cantidad_recibida'] != null ? ' → ${d['cantidad_recibida']}' : ''}')
       .join(', ');
-
-  Future<void> _emitir(BuildContext context, WidgetRef ref) async {
-    final perfil = ref.read(perfilProvider)!;
-    final sedes = (await ref.read(sedesInventarioProvider.future)).where((s) => s['tipo'] == 'centro_acopio' && s['id'] != perfil.sedeId).toList();
-    final lotes = (await ref.read(lotesProvider.future))
-        .where((x) => ((x['existencias'] as List?) ?? const []).any((e) => e['sede_id'] == perfil.sedeId && aNumero(e['disponible']) > 0))
-        .toList();
-    if (!context.mounted) return;
-    String? destino;
-    String? lote;
-    final cant = TextEditingController();
-    final items = <Fila>[];
-    await dialogoFormulario<bool>(
-      context,
-      titulo: 'Emitir guía de transferencia',
-      guardar: 'Emitir guía',
-      contenido: (c, s) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Selector(etiqueta: 'Centro de destino', opciones: sedes, valor: destino, alCambiar: (v) => s(() => destino = v)),
-        const SizedBox(height: 12),
-        Row(children: [
-          Expanded(
-            flex: 3,
-            child: Selector(
-              etiqueta: 'Lote',
-              validar: false,
-              opciones: lotes,
-              valor: lote,
-              texto: (x) {
-                final d = ((x['existencias'] as List).firstWhere((e) => e['sede_id'] == perfil.sedeId))['disponible'];
-                return '${x['codigo']} · ${entero(d)} disp.';
-              },
-              alCambiar: (v) => s(() => lote = v),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(child: TextField(controller: cant, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Rollos'))),
-          IconButton(
-            tooltip: 'Agregar',
-            icon: const Icon(Icons.add_circle, color: Colores.primario),
-            onPressed: () {
-              final n = int.tryParse(cant.text) ?? 0;
-              if (lote == null || n <= 0) return;
-              s(() {
-                items.add({'lote_id': lote, 'cantidad': n, 'codigo': lotes.firstWhere((x) => x['id'] == lote)['codigo']});
-                cant.clear();
-                lote = null;
-              });
-            },
-          ),
-        ]),
-        const SizedBox(height: 8),
-        for (final it in items)
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text('${it['codigo']} · ${it['cantidad']} rollos'),
-            trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => s(() => items.remove(it))),
-          ),
-      ]),
-      alGuardar: () async {
-        if (destino == null || items.isEmpty) {
-          avisar(context, 'Elija el destino y agregue al menos un lote.', error: true);
-          return null;
-        }
-        final listaItems = [
-          for (final i in items) {'lote_id': i['lote_id'], 'cantidad': i['cantidad'], 'codigo': i['codigo']}
-        ];
-        if (!ref.read(enLineaProvider)) {
-          await ref.read(colaProvider.notifier).registrar('emitir_guia', {'destino': destino, 'items': listaItems});
-          if (context.mounted) avisar(context, 'Guía guardada en el teléfono: se emitirá al recuperar la señal.');
-          ref.invalidate(guiasProvider);
-          return true;
-        }
-        final r = await ejecutar(context, () async {
-          try {
-            return await ref.read(repositorioInventarioProvider).emitirGuia(
-                destino!, [for (final i in items) {'lote_id': i['lote_id'], 'cantidad': i['cantidad']}]);
-          } on ErrorNegocio catch (e) {
-            if (e.codigo != 'red') rethrow;
-            await ref.read(colaProvider.notifier).registrar('emitir_guia', {'destino': destino, 'items': listaItems});
-            return {'numero': 'PEND'};
-          }
-        });
-        if (r == null) return null;
-        if (context.mounted) {
-          avisar(
-              context,
-              r['numero'] == 'PEND'
-                  ? 'Guía guardada en el teléfono: se emitirá al recuperar la señal.'
-                  : 'Guía N.º ${r['numero']} emitida: el stock quedó en tránsito.');
-        }
-        ref.invalidate(guiasProvider);
-        ref.invalidate(lotesProvider);
-        return true;
-      },
-    );
-  }
 
   Future<void> _recibir(BuildContext context, WidgetRef ref, Fila g) async {
     final detalle = ((g['guia_detalle'] as List?) ?? const []).cast<Fila>();
