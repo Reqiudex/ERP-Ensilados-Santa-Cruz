@@ -1,6 +1,6 @@
 // Resumen por sede del módulo multisede (RF-12): Dart puro, sin Flutter ni Supabase.
 
-/// Debajo de esta cantidad de rollos aptos un centro muestra la alerta «Stock bajo».
+/// Debajo de esta cantidad de rollos aptos de un producto, el centro muestra la alerta «Poco stock».
 const int umbralStockBajo = 50;
 
 class ResumenSede {
@@ -19,23 +19,34 @@ class ResumenSede {
   double rollosDespachadosHoy = 0;
   int lotesObservados = 0;
 
+  /// Rollos aptos por producto (nombre corto: Maíz, Sorgo, Soya).
+  final Map<String, double> aptosPorProducto = {};
+
   /// Rollos que se pueden vender o transferir hoy (aptos).
   double get disponible => aptos;
 
   /// Nombre corto para botones y tarjetas: «San Ramón» en vez de «Centro de Acopio San Ramón».
   String get nombreCorto => nombreCortoSede(nombre);
 
-  bool get stockBajo => aptos < umbralStockBajo;
+  /// Productos del centro con menos de [umbralStockBajo] rollos aptos.
+  List<String> get productosConPocoStock =>
+      (aptosPorProducto.entries.where((e) => e.value < umbralStockBajo).map((e) => e.key).toList()..sort());
+
+  bool get stockBajo => productosConPocoStock.isNotEmpty || (aptos == 0 && fermentando == 0);
 
   /// Alertas en español simple, de la más urgente a la menos urgente.
   List<String> get alertas => [
         if (aptos == 0 && fermentando == 0) 'Sin stock de rollos',
-        if (stockBajo && !(aptos == 0 && fermentando == 0)) 'Stock bajo: ${aptos.round()} rollos listos para vender',
+        if (!(aptos == 0 && fermentando == 0))
+          for (final p in productosConPocoStock) 'Poco stock de $p: ${aptosPorProducto[p]!.round()} rollos listos',
         if (lotesObservados > 0) '$lotesObservados ${lotesObservados == 1 ? 'lote observado' : 'lotes observados'}',
         if (guiasPorRecibir > 0)
           '$guiasPorRecibir ${guiasPorRecibir == 1 ? 'guía por recibir' : 'guías por recibir'}',
       ];
 }
+
+/// «Rollo de Ensilaje de Maíz (850 kg prom)» → «Maíz».
+String nombreCortoProducto(String nombre) => RegExp(r'Ensilaje de (\S+)').firstMatch(nombre)?.group(1) ?? nombre;
 
 String nombreCortoSede(String nombre) =>
     nombre.replaceFirst('Centro de Acopio ', '').replaceFirst(' de Velasco', '').trim();
@@ -74,6 +85,8 @@ List<ResumenSede> resumirSedes({
     final r = de(f['sede_id'], f['sede']);
     if (r == null) continue;
     final estado = f['estado_lote'];
+    final producto = nombreCortoProducto('${f['producto'] ?? ''}');
+    r.aptosPorProducto[producto] = (r.aptosPorProducto[producto] ?? 0) + (estado == 'apto' ? _num(f['disponible']) : 0);
     if (estado == 'apto') r.aptos += _num(f['disponible']);
     if (estado == 'fermentacion') r.fermentando += _num(f['disponible']);
     if (estado == 'observado') (observados[r.sedeId] ??= {}).add('${f['lote_id'] ?? f['lote']}');
