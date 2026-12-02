@@ -21,6 +21,6 @@ jobs:
       - name: Análisis estático
         run: flutter analyze --no-fatal-infos
       - name: Pruebas unitarias
-        run: dart test test/unitarias
+        run: flutter test test/unitarias
       - name: Compilación web
         run: flutter build web --release --no-tree-shake-icons
