@@ -52,6 +52,10 @@ class RepositorioInventarioSupabase implements RepositorioInventario {
       orden: 'fecha_emision', limite: 100);
 
   @override
+  Future<List<Registro>> despachosRecientes() =>
+      _api.consultar('despachos', 'sede_id, cantidad, fecha_registro', orden: 'fecha_registro', limite: 200);
+
+  @override
   Future<Registro> emitirGuia(String destino, List<Registro> items) => _api.rpc('emitir_guia', {'p_destino': destino, 'p_items': items});
 
   @override
