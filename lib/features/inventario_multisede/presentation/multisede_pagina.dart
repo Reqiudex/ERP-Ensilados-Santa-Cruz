@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/config/formato.dart';
 import '../../../core/conexion/conexion.dart';
@@ -7,7 +8,12 @@ import '../../../core/supabase/api.dart';
 import '../../../core/tema/tema.dart';
 import '../../../core/widgets/componentes.dart';
 import '../../operaciones_ensilado/data/cola_sincronizacion.dart';
+import '../../seguridad_accesos/domain/roles_y_permisos.dart';
+import '../../seguridad_accesos/presentation/sesion.dart';
 import '../data/repositorio_inventario_supabase.dart';
+import '../domain/resumen_sedes.dart';
+import 'guias_pagina.dart';
+import 'transferencia_guiada.dart';
 
 class FotoStock {
   const FotoStock(this.filas, this.hora, this.eventos);
@@ -62,83 +68,116 @@ final stockEnVivoProvider = StreamProvider.autoDispose<FotoStock>((ref) async* {
   } catch (_) {}
 });
 
-/// RF-12 Gestión multisede.
-class MultisedePagina extends ConsumerWidget {
+/// Despachos recientes para contar los del día por sede (si el rol no los ve, la tarjeta muestra 0).
+final despachosRecientesProvider = FutureProvider.autoDispose<List<Fila>>((ref) async {
+  try {
+    return await ref.watch(repositorioInventarioProvider).despachosRecientes();
+  } catch (_) {
+    return const <Fila>[];
+  }
+});
+
+/// RF-12 Gestión multisede: resumen por sede arriba, selector de sede siempre visible,
+/// transferencias guiadas e historial.
+class MultisedePagina extends ConsumerStatefulWidget {
   const MultisedePagina({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MultisedePagina> createState() => _MultisedePaginaState();
+}
+
+class _MultisedePaginaState extends ConsumerState<MultisedePagina> {
+  /// null = todas las sedes.
+  String? _sede;
+
+  @override
+  Widget build(BuildContext context) {
+    final perfil = ref.watch(perfilProvider)!;
+    final operador = perfil.rol == Rol.operadorCentro;
+    final puedeTransferir = Accion.emitirGuia.permitida(perfil.rol);
+    final sedeVista = operador ? perfil.sedeId : _sede;
     final v = ref.watch(stockEnVivoProvider);
+    final sedes = ref.watch(sedesInventarioProvider).value ?? sedesPredeterminadas;
+    final guias = ref.watch(guiasProvider).value ?? const <Fila>[];
+    final despachos = ref.watch(despachosRecientesProvider).value ?? const <Fila>[];
     return Pagina(
       etiquetaRf: 'Inventario y Logística · RF-12',
-      titulo: 'Inventario por sede',
-      subtitulo: 'Rollos disponibles, reservados y en tránsito por centro de acopio. Se actualiza solo cuando otra sede registra un movimiento.',
+      titulo: 'Stock por sede',
+      subtitulo: 'Cuántos rollos hay en cada centro de acopio, qué está en camino entre centros y qué necesita atención.',
+      acciones: [
+        if (puedeTransferir)
+          FilledButton.icon(
+            onPressed: () => transferenciaGuiada(context, ref),
+            icon: const Icon(Icons.swap_horiz),
+            label: const Text('Transferir rollos'),
+          ),
+      ],
+      alRefrescar: () async {
+        ref.invalidate(stockEnVivoProvider);
+        ref.invalidate(guiasProvider);
+        ref.invalidate(despachosRecientesProvider);
+      },
       hijos: [
         Asincrono(v, alReintentar: () => ref.invalidate(stockEnVivoProvider), datos: (foto) {
-          final rollos = foto.filas.where((f) => f['tipo'] == 'rollo').toList();
-          final sedes = <String>{for (final f in rollos) '${f['sede']}'}.toList()..sort();
-          double suma(Iterable<Fila> l, String c) => l.fold(0, (a, f) => a + aNumero(f[c]));
+          final resumen = resumirSedes(sedes: sedes, existencias: foto.filas, guias: guias, despachos: despachos)
+              .where((r) => !operador || r.sedeId == perfil.sedeId)
+              .toList();
+          final elegida = resumen.where((r) => r.sedeId == sedeVista).firstOrNull;
+          final filas = foto.filas.where((f) => sedeVista == null || f['sede_id'] == sedeVista).toList();
+          final guiasSede = guias
+              .where((g) => sedeVista == null || g['sede_origen'] == sedeVista || g['sede_destino'] == sedeVista)
+              .toList();
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              const Icon(Icons.wifi_tethering, color: Colores.exito, size: 18),
-              const SizedBox(width: 6),
-              Text('En vivo · última actualización ${fechaHora(foto.hora.toIso8601String())}'
-                  '${foto.eventos > 0 ? ' · ${foto.eventos} cambios recibidos' : ''}',
-                  style: const TextStyle(color: Colores.textoSuave)),
-            ]),
-            const SizedBox(height: 16),
-            FilaTarjetas([
-              TarjetaDato(titulo: 'Disponible', valor: entero(suma(rollos, 'disponible')), icono: Icons.inventory_2_outlined, detalle: 'rollos'),
-              TarjetaDato(titulo: 'Reservado', valor: entero(suma(rollos, 'reservado')), icono: Icons.bookmark_added_outlined, color: Colores.info, detalle: 'rollos para pedidos'),
-              TarjetaDato(titulo: 'En tránsito', valor: entero(suma(rollos, 'en_transito')), icono: Icons.local_shipping_outlined, color: Colores.ambarOscuro, detalle: 'rollos en guías'),
-              TarjetaDato(titulo: 'Toneladas disponibles', valor: dec2(suma(rollos, 'toneladas')), icono: Icons.scale_outlined, color: Colores.exito),
-            ]),
-            Wrap(spacing: 12, runSpacing: 12, children: [
-              for (final s in sedes)
-                SizedBox(
-                  width: esAncho(context) ? 360 : double.infinity,
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(s, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                        const SizedBox(height: 10),
-                        for (final prod in <String>{for (final f in rollos.where((f) => f['sede'] == s)) '${f['producto']}'})
-                          Builder(builder: (_) {
-                            final l = rollos.where((f) => f['sede'] == s && f['producto'] == prod);
-                            final aptos = suma(l.where((f) => f['estado_lote'] == 'apto'), 'disponible');
-                            final ferm = suma(l.where((f) => f['estado_lote'] == 'fermentacion'), 'disponible');
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 6),
-                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text(prod, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                const SizedBox(height: 4),
-                                Wrap(spacing: 6, runSpacing: 4, children: [
-                                  _Mini('Aptos', aptos, Colores.exito),
-                                  _Mini('Fermentando', ferm, Colores.alerta),
-                                  _Mini('Reservados', suma(l, 'reservado'), Colores.info),
-                                  _Mini('En tránsito', suma(l, 'en_transito'), Colores.ambarOscuro),
-                                ]),
-                              ]),
-                            );
-                          }),
-                      ]),
-                    ),
+            _BarraSede(
+              resumen: resumen,
+              elegida: sedeVista,
+              fija: operador,
+              hora: foto.hora,
+              alElegir: (id) => setState(() => _sede = id),
+            ),
+            const SizedBox(height: 12),
+            if (resumen.isEmpty)
+              const MensajeVacio(
+                titulo: 'Todavía no hay centros con stock',
+                icono: Icons.warehouse_outlined,
+                detalle: 'El stock aparece cuando un operador cierra una orden de ensilado: el lote nuevo entra a su centro.',
+              )
+            else
+              Wrap(spacing: 12, runSpacing: 12, children: [
+                for (final r in resumen)
+                  _TarjetaSede(
+                    r,
+                    elegida: r.sedeId == sedeVista,
+                    alTocar: operador ? null : () => setState(() => _sede = _sede == r.sedeId ? null : r.sedeId),
                   ),
-                ),
-            ]),
+              ]),
             const SizedBox(height: 20),
+            Seccion(
+              titulo: elegida == null ? 'Stock de todas las sedes por producto' : 'Stock de ${elegida.nombreCorto} por producto',
+              icono: Icons.inventory_2_outlined,
+              hijo: _PorProducto(filas.where((f) => f['tipo'] == 'rollo').toList()),
+            ),
+            const SizedBox(height: 12),
+            Seccion(
+              titulo: 'Transferencias entre sedes',
+              icono: Icons.swap_horiz,
+              accion: TextButton(onPressed: () => context.go('/inventario/guias'), child: const Text('Ver todas las guías')),
+              hijo: _Historial(guiasSede, sedeVista: sedeVista, puedeTransferir: puedeTransferir,
+                  alTransferir: () => transferenciaGuiada(context, ref)),
+            ),
+            const SizedBox(height: 12),
             TablaDatos(
-              titulo: 'Detalle por sede, lote e insumo',
-              filas: foto.filas,
+              titulo: 'Detalle por lote e insumo${elegida == null ? '' : ' · ${elegida.nombreCorto}'}',
+              filas: filas,
               columnas: [
-                Columna('Sede', (f) => '${f['sede']}'),
+                Columna('Sede', (f) => nombreCortoSede('${f['sede']}')),
                 Columna('Producto', (f) => '${f['producto']}'),
                 Columna('Lote', (f) => '${f['lote'] ?? '—'}'),
-                Columna('Estado', (f) => etiqueta(f['estado_lote'] ?? 'insumo'), celda: (f) => f['estado_lote'] == null ? const Text('Insumo') : Estado(f['estado_lote'])),
+                Columna('Estado', (f) => etiqueta(f['estado_lote'] ?? 'insumo'),
+                    celda: (f) => f['estado_lote'] == null ? const Text('Insumo') : Estado(f['estado_lote'])),
                 Columna('Disponible', (f) => entero(f['disponible']), numerica: true),
                 Columna('Reservado', (f) => entero(f['reservado']), numerica: true),
-                Columna('En tránsito', (f) => entero(f['en_transito']), numerica: true),
+                Columna('En camino', (f) => entero(f['en_transito']), numerica: true),
               ],
             ),
           ]);
@@ -148,15 +187,202 @@ class MultisedePagina extends ConsumerWidget {
   }
 }
 
-class _Mini extends StatelessWidget {
-  const _Mini(this.t, this.v, this.c);
-  final String t;
-  final double v;
-  final Color c;
+/// Selector de sede siempre visible: indica en qué sede está y permite cambiarla.
+class _BarraSede extends StatelessWidget {
+  const _BarraSede({required this.resumen, required this.elegida, required this.fija, required this.hora, required this.alElegir});
+  final List<ResumenSede> resumen;
+  final String? elegida;
+  final bool fija;
+  final DateTime hora;
+  final ValueChanged<String?> alElegir;
+
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(color: c.withValues(alpha: .1), borderRadius: BorderRadius.circular(8)),
-        child: Text('$t: ${entero(v)}', style: TextStyle(color: c, fontWeight: FontWeight.w600, fontSize: 12)),
+  Widget build(BuildContext context) {
+    final nombre = resumen.where((r) => r.sedeId == elegida).firstOrNull?.nombreCorto;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.place, color: Colores.primario),
+            const SizedBox(width: 6),
+            const Text('Está viendo: ', style: TextStyle(color: Colores.textoSuave)),
+            Text(nombre ?? 'Todas las sedes', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          ]),
+          if (fija)
+            const Text('(su centro de acopio)', style: TextStyle(color: Colores.textoSuave))
+          else
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              ChoiceChip(label: const Text('Todas'), selected: elegida == null, onSelected: (_) => alElegir(null)),
+              for (final r in resumen)
+                ChoiceChip(
+                  label: Text(r.nombreCorto),
+                  avatar: r.alertas.isEmpty ? null : const Icon(Icons.warning_amber_rounded, size: 16, color: Colores.alerta),
+                  selected: elegida == r.sedeId,
+                  onSelected: (_) => alElegir(r.sedeId),
+                ),
+            ]),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.wifi_tethering, color: Colores.exito, size: 16),
+            const SizedBox(width: 4),
+            Text('En vivo · ${fechaHora(hora.toIso8601String())}', style: const TextStyle(color: Colores.textoSuave, fontSize: 12)),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Tarjeta de resumen de una sede: stock, movimiento del día y alertas.
+class _TarjetaSede extends StatelessWidget {
+  const _TarjetaSede(this.r, {required this.elegida, this.alTocar});
+  final ResumenSede r;
+  final bool elegida;
+  final VoidCallback? alTocar;
+
+  @override
+  Widget build(BuildContext context) {
+    final alertas = r.alertas;
+    return SizedBox(
+      width: esAncho(context) ? 340 : double.infinity,
+      child: Card(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: elegida ? Colores.primario : Colores.borde, width: elegida ? 2 : 1),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: alTocar,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(r.nombreCorto, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17))),
+                if (alertas.isEmpty)
+                  const Icon(Icons.check_circle, color: Colores.exito, size: 20)
+                else
+                  const Icon(Icons.warning_amber_rounded, color: Colores.alerta, size: 20),
+              ]),
+              const SizedBox(height: 8),
+              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Text(entero(r.aptos),
+                    style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: r.stockBajo ? Colores.alerta : Colores.primario)),
+                const SizedBox(width: 6),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text('rollos listos para vender · ${dec2(r.toneladas)} t', style: const TextStyle(color: Colores.textoSuave)),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                _Dato('Fermentando', entero(r.fermentando), Colores.alerta, 'Rollos que aún no cumplen los 21 días'),
+                _Dato('Para pedidos', entero(r.reservado), Colores.info, 'Rollos reservados para pedidos y notas de venta'),
+                _Dato('Despachos hoy', '${r.despachosHoy}', Colores.primario, '${entero(r.rollosDespachadosHoy)} rollos salieron hoy'),
+                _Dato('En camino', entero(r.enTransito), Colores.ambarOscuro, 'Rollos enviados a otra sede que aún no llegan'),
+              ]),
+              if (alertas.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                for (final a in alertas)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Row(children: [
+                      const Icon(Icons.circle, size: 7, color: Colores.alerta),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text(a, style: const TextStyle(color: Colores.alerta, fontWeight: FontWeight.w600))),
+                    ]),
+                  ),
+              ],
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Dato extends StatelessWidget {
+  const _Dato(this.t, this.v, this.c, this.ayuda);
+  final String t;
+  final String v;
+  final Color c;
+  final String ayuda;
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: ayuda,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(color: c.withValues(alpha: .1), borderRadius: BorderRadius.circular(8)),
+          child: Text('$t: $v', style: TextStyle(color: c, fontWeight: FontWeight.w600, fontSize: 12)),
+        ),
       );
+}
+
+/// Rollos por producto de la sede elegida.
+class _PorProducto extends StatelessWidget {
+  const _PorProducto(this.rollos);
+  final List<Fila> rollos;
+
+  @override
+  Widget build(BuildContext context) {
+    if (rollos.isEmpty) {
+      return const MensajeVacio(
+        titulo: 'Sin rollos en esta sede',
+        icono: Icons.inventory_2_outlined,
+        detalle: 'Llegan con una orden de ensilado cerrada o con una guía de transferencia recibida.',
+      );
+    }
+    double suma(Iterable<Fila> l, String c, [String? estado]) =>
+        l.where((f) => estado == null || f['estado_lote'] == estado).fold(0, (a, f) => a + aNumero(f[c]));
+    final productos = <String>{for (final f in rollos) '${f['producto']}'}.toList()..sort();
+    return Column(children: [
+      for (final p in productos)
+        Builder(builder: (_) {
+          final l = rollos.where((f) => f['producto'] == p);
+          return ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const CircleAvatar(backgroundColor: Colores.primarioClaro, child: Icon(Icons.grass, color: Colores.primario)),
+            title: Text(p, style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text('${entero(suma(l, 'disponible', 'apto'))} listos · ${entero(suma(l, 'disponible', 'fermentacion'))} fermentando · '
+                '${entero(suma(l, 'reservado'))} para pedidos · ${entero(suma(l, 'en_transito'))} en camino'),
+          );
+        }),
+    ]);
+  }
+}
+
+/// Historial de transferencias de la sede elegida (las más recientes primero).
+class _Historial extends StatelessWidget {
+  const _Historial(this.guias, {required this.sedeVista, required this.puedeTransferir, required this.alTransferir});
+  final List<Fila> guias;
+  final String? sedeVista;
+  final bool puedeTransferir;
+  final VoidCallback alTransferir;
+
+  @override
+  Widget build(BuildContext context) {
+    if (guias.isEmpty) {
+      return MensajeVacio(
+        titulo: 'Sin transferencias todavía',
+        icono: Icons.swap_horiz,
+        detalle: 'Una transferencia mueve rollos de un centro a otro con una guía. '
+            '${puedeTransferir ? 'Use «Transferir rollos» para emitir la primera.' : 'La emite el operador del centro de origen.'}',
+        accion: puedeTransferir ? FilledButton(onPressed: alTransferir, child: const Text('Transferir rollos')) : null,
+      );
+    }
+    String nombre(Object? s) => nombreCortoSede('${(s as Map?)?['nombre'] ?? '—'}');
+    int rollos(Fila g, String c) => ((g['guia_detalle'] as List?) ?? const []).fold(0, (a, d) => a + ((d[c] as num?)?.toInt() ?? 0));
+    final ordenadas = [...guias]..sort((a, b) => '${b['fecha_emision']}'.compareTo('${a['fecha_emision']}'));
+    return Column(children: [
+      for (final g in ordenadas.take(8))
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(g['estado'] == 'en_transito' ? Icons.local_shipping : Icons.task_alt,
+              color: g['estado'] == 'en_transito' ? Colores.ambarOscuro : Colores.exito),
+          title: Text('${nombre(g['origen'])} → ${nombre(g['destino'])} · ${rollos(g, 'cantidad_enviada')} rollos'),
+          subtitle: Text('Guía N.º ${g['numero']} · ${fechaHora(g['fecha_emision'])}'
+              '${g['estado'] == 'recibida' ? ' · llegaron ${rollos(g, 'cantidad_recibida')}' : ''}'),
+          trailing: Estado(g['estado']),
+        ),
+    ]);
+  }
 }
