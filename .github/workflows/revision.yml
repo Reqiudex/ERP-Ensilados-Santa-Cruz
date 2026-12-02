@@ -1,0 +1,26 @@
+name: Revisión del código (PR)
+
+# En cada Pull Request: análisis estático, pruebas unitarias en Dart puro y compilación web.
+# No usa la base de datos (las pruebas de caja negra contra Supabase siguen en «pruebas.yml», a pedido).
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  revision:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.0
+          cache: true
+      - run: flutter pub get
+      - name: Análisis estático
+        run: flutter analyze --no-fatal-infos
+      - name: Pruebas unitarias
+        run: flutter test test/unitarias
+      - name: Compilación web
+        run: flutter build web --release --no-tree-shake-icons
