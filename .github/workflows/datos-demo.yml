@@ -1,0 +1,54 @@
+name: Datos de demostración (cargar o quitar)
+
+# Carga o quita SOLO los datos de demostración de supabase/demo/ (marcados en app.registros_demo).
+# Antes de tocar la base deja un respaldo cifrado como artefacto (30 días).
+
+on:
+  workflow_dispatch:
+    inputs:
+      accion:
+        description: 'cargar o quitar'
+        required: true
+        type: choice
+        options: [cargar, quitar]
+      confirmar:
+        description: 'Escriba DEMO para confirmar'
+        required: true
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirmación
+        run: '[ "${{ inputs.confirmar }}" = "DEMO" ] || { echo "Confirmación incorrecta"; exit 1; }'
+      - name: Respaldo cifrado previo
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          RESPALDO_CLAVE: ${{ secrets.RESPALDO_CLAVE }}
+        run: |
+          [ -n "$RESPALDO_CLAVE" ] || { echo "::error::Falta el Secret RESPALDO_CLAVE"; exit 1; }
+          base="previo-demo-$(date -u +%Y%m%d-%H%M).dump"
+          docker run --rm -v "$PWD:/r" postgres:17 pg_dump "$SUPABASE_DB_URL" -Fc --no-owner --no-privileges \
+            -n public -n app -f "/r/$base"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$RESPALDO_CLAVE" --symmetric --cipher-algo AES256 \
+            -o "$base.gpg" "$base"
+          rm -f "$base"
+          echo "ARCHIVO=$base.gpg" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARCHIVO }}
+          path: ${{ env.ARCHIVO }}
+          retention-days: 30
+      - name: ${{ inputs.accion }}
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          psql() { docker run --rm -v "$PWD:/r" postgres:17 psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 "$@"; }
+          psql -f /r/supabase/migrations/20261202120000_registros_demostracion.sql
+          if [ "${{ inputs.accion }}" = "cargar" ]; then
+            psql -f /r/supabase/demo/cargar_demo.sql
+          else
+            psql -f /r/supabase/demo/quitar_demo.sql
+          fi
+          psql -At -c "select 'Registros de demostración: ' || count(*) from app.registros_demo"
