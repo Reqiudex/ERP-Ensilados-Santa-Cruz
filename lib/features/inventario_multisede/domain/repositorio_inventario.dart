@@ -10,6 +10,7 @@ abstract interface class RepositorioInventario {
   Future<List<Registro>> catalogo();
   Future<List<Registro>> catalogoSinPrecios();
   Future<List<Registro>> guias();
+  Future<List<Registro>> despachosRecientes();
   Future<Registro> emitirGuia(String destino, List<Registro> items);
   Future<Registro> recibirGuia(String guiaId, List<Registro> items);
   Future<Registro> solicitarMerma(String loteId, int cantidad, String causa, String descripcion);
